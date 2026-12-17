@@ -8,10 +8,10 @@ on:
         type: boolean
         default: false
       variant:
-        description: "Image tower activation to publish"
+        description: "Text tower activation to publish"
         type: choice
-        options: [gelu, quickgelu]
-        default: gelu
+        options: [quickgelu, gelu]
+        default: quickgelu
       tag:
         description: "Release tag"
         type: string
@@ -49,8 +49,8 @@ jobs:
       - name: Export
         run: |
           mkdir -p gelu quickgelu ref
-          python export.py --image-act gelu --out gelu
-          python export.py --image-act quickgelu --out quickgelu
+          python export.py --text-act gelu --out gelu
+          python export.py --text-act quickgelu --out quickgelu
       - name: Compare
         run: |
           curl -sSL -o ref/img.onnx https://github.com/dev-diaries41/smartscan-models/releases/download/1.0.0/clip_image_encoder_quant.onnx

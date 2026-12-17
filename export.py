@@ -1,14 +1,14 @@
 """
-Exports OpenAI's CLIP ViT-B/32 (MIT, weights through open_clip) to two ONNX files and quantizes
-them with ONNX Runtime's dynamic int8 quantization:
+Exports CLIP ViT-B/32 trained by LAION on LAION-2B with OpenCLIP (laion2b_s34b_b79k, MIT) to two
+ONNX files and quantizes them with ONNX Runtime's dynamic int8 quantization:
 
   clip_image_encoder_quant.onnx  input  "input"  float32 [batch, 3, 224, 224] (CLIP-normalised RGB)
                                  output "output" float32 [batch, 512] (not normalised)
   clip_text_encoder_quant.onnx   input  "input"  int64 [batch, 77] (CLIP BPE ids, padded with 0)
                                  output "output" float32 [batch, 512] (not normalised)
 
-The image tower uses exact GELU and the text tower QuickGELU (the activation layout of the
-reference files these replace); opset 17; matrix weights quantized to signed int8 (QInt8), the
+The image tower uses exact GELU (as trained) and the text tower QuickGELU (the activation layout
+of the reference files these replace, which this matches); opset 17; matrix weights quantized to signed int8 (QInt8), the
 text token embedding to 8 bits as well; the image patch convolution stays float.
 """
 import argparse
@@ -52,7 +52,7 @@ class Text(torch.nn.Module):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--image-act", choices=["gelu", "quickgelu"], default="gelu")
+    ap.add_argument("--text-act", choices=["gelu", "quickgelu"], default="quickgelu")
     ap.add_argument("--out", default=".")
     a = ap.parse_args()
 
@@ -60,12 +60,12 @@ def main():
         torch.backends.mha.set_fastpath_enabled(False)
     except Exception:
         pass
-    model, _, _ = open_clip.create_model_and_transforms("ViT-B-32", pretrained="openai")
+    model, _, _ = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")
     model.eval()
     for blk in model.visual.transformer.resblocks:
-        blk.mlp.gelu = torch.nn.GELU() if a.image_act == "gelu" else QuickGELU()
+        blk.mlp.gelu = torch.nn.GELU()
     for blk in model.transformer.resblocks:
-        blk.mlp.gelu = QuickGELU()
+        blk.mlp.gelu = torch.nn.GELU() if a.text_act == "gelu" else QuickGELU()
 
     img = f"{a.out}/image_fp32.onnx"
     txt = f"{a.out}/text_fp32.onnx"
