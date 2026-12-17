@@ -8,7 +8,8 @@ them with ONNX Runtime's dynamic int8 quantization:
                                  output "output" float32 [batch, 512] (not normalised)
 
 The image tower uses exact GELU and the text tower QuickGELU (the activation layout of the
-reference files these replace); opset 17; weights quantized to signed int8 (QInt8).
+reference files these replace); opset 17; matrix weights quantized to signed int8 (QInt8), the
+text token embedding to 8 bits as well; the image patch convolution stays float.
 """
 import argparse
 import torch
@@ -75,8 +76,12 @@ def main():
             dynamic_axes={"input": {0: "batch_size"}, "output": {0: "batch_size"}},
             opset_version=17, do_constant_folding=True,
         )
-    quantize_dynamic(img, f"{a.out}/clip_image_encoder_quant.onnx", weight_type=QuantType.QInt8)
-    quantize_dynamic(txt, f"{a.out}/clip_text_encoder_quant.onnx", weight_type=QuantType.QInt8)
+    # Image: only the matrix multiplications (the patch convolution stays float, as ONNX Runtime has
+    # no int8 ConvInteger on CPU). Text: the matrix multiplications and the token embedding.
+    quantize_dynamic(img, f"{a.out}/clip_image_encoder_quant.onnx", weight_type=QuantType.QInt8,
+                     op_types_to_quantize=["MatMul"])
+    quantize_dynamic(txt, f"{a.out}/clip_text_encoder_quant.onnx", weight_type=QuantType.QInt8,
+                     op_types_to_quantize=["MatMul", "Gather"])
 
 
 if __name__ == "__main__":
