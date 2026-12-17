@@ -37,7 +37,17 @@ class Text(torch.nn.Module):
         self.model = model
 
     def forward(self, ids):
-        return self.model.encode_text(ids)
+        # open_clip's encode_text, with the end-mark position found on int32 ids (ONNX Runtime has
+        # no ArgMax for int64).
+        m = self.model
+        x = m.token_embedding(ids)
+        x = x + m.positional_embedding
+        x = m.transformer(x, attn_mask=m.attn_mask)
+        x = m.ln_final(x)
+        eot = ids.to(torch.int32).argmax(dim=-1)
+        x = x[torch.arange(x.shape[0]), eot]
+        proj = m.text_projection
+        return proj(x) if isinstance(proj, torch.nn.Linear) else x @ proj
 
 
 def main():
