@@ -30,8 +30,10 @@ jobs:
           python-version: "3.11"
       - name: Install
         run: |
-          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install open_clip_torch==2.26.1 onnx==1.16.2 onnxruntime==1.19.2 numpy==1.26.4 pillow==10.4.0
+          printf 'torch==2.4.1\ntorchvision==0.19.1\nnumpy==1.26.4\n' > constraints.txt
+          pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -c constraints.txt open_clip_torch==2.26.1 timm==1.0.9 onnx==1.16.2 onnxruntime==1.19.2 numpy==1.26.4 pillow==10.4.0
+          python -c "import torch, torchvision, open_clip; print(torch.__version__, torchvision.__version__, open_clip.__version__)"
       - name: Export
         run: |
           mkdir -p gelu quickgelu ref
