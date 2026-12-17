@@ -1,0 +1,83 @@
+"""
+Exports OpenAI's CLIP ViT-B/32 (MIT, weights through open_clip) to two ONNX files and quantizes
+them with ONNX Runtime's dynamic int8 quantization:
+
+  clip_image_encoder_quant.onnx  input  "input"  float32 [batch, 3, 224, 224] (CLIP-normalised RGB)
+                                 output "output" float32 [batch, 512] (not normalised)
+  clip_text_encoder_quant.onnx   input  "input"  int64 [batch, 77] (CLIP BPE ids, padded with 0)
+                                 output "output" float32 [batch, 512] (not normalised)
+
+The image tower uses exact GELU and the text tower QuickGELU (the activation layout of the
+reference files these replace); opset 17; weights quantized to signed int8 (QInt8).
+"""
+import argparse
+import torch
+import open_clip
+from onnxruntime.quantization import QuantType, quantize_dynamic
+
+
+class QuickGELU(torch.nn.Module):
+    def forward(self, x):
+        return x * torch.sigmoid(1.702 * x)
+
+
+class Image(torch.nn.Module):
+    def __init__(self, model):
+        super().__init__()
+        self.visual = model.visual
+
+    def forward(self, x):
+        return self.visual(x)
+
+
+class Text(torch.nn.Module):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def forward(self, ids):
+        return self.model.encode_text(ids)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--image-act", choices=["gelu", "quickgelu"], default="gelu")
+    ap.add_argument("--out", default=".")
+    a = ap.parse_args()
+
+    try:
+        torch.backends.mha.set_fastpath_enabled(False)
+    except Exception:
+        pass
+    model, _, _ = open_clip.create_model_and_transforms("ViT-B-32", pretrained="openai")
+    model.eval()
+    for blk in model.visual.transformer.resblocks:
+        blk.mlp.gelu = torch.nn.GELU() if a.image_act == "gelu" else QuickGELU()
+    for blk in model.transformer.resblocks:
+        blk.mlp.gelu = QuickGELU()
+
+    img = f"{a.out}/image_fp32.onnx"
+    txt = f"{a.out}/text_fp32.onnx"
+    with torch.no_grad():
+        torch.onnx.export(
+            Image(model), torch.randn(1, 3, 224, 224), img,
+            input_names=["input"], output_names=["output"],
+            dynamic_axes={"input": {0: "batch_size"}, "output": {0: "batch_size"}},
+            opset_version=17, do_constant_folding=True,
+        )
+        ids = torch.zeros(1, 77, dtype=torch.long)
+        ids[0, 0] = 49406
+        ids[0, 1] = 320
+        ids[0, 2] = 49407
+        torch.onnx.export(
+            Text(model), ids, txt,
+            input_names=["input"], output_names=["output"],
+            dynamic_axes={"input": {0: "batch_size"}, "output": {0: "batch_size"}},
+            opset_version=17, do_constant_folding=True,
+        )
+    quantize_dynamic(img, f"{a.out}/clip_image_encoder_quant.onnx", weight_type=QuantType.QInt8)
+    quantize_dynamic(txt, f"{a.out}/clip_text_encoder_quant.onnx", weight_type=QuantType.QInt8)
+
+
+if __name__ == "__main__":
+    main()

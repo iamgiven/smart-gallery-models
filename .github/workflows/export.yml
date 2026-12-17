@@ -1,0 +1,66 @@
+name: Export CLIP models
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish the chosen export as a release"
+        type: boolean
+        default: false
+      variant:
+        description: "Image tower activation to publish"
+        type: choice
+        options: [gelu, quickgelu]
+        default: gelu
+      tag:
+        description: "Release tag"
+        type: string
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install open_clip_torch==2.26.1 onnx==1.16.2 onnxruntime==1.19.2 numpy==1.26.4 pillow==10.4.0
+      - name: Export
+        run: |
+          mkdir -p gelu quickgelu ref
+          python export.py --image-act gelu --out gelu
+          python export.py --image-act quickgelu --out quickgelu
+      - name: Compare
+        run: |
+          curl -sSL -o ref/img.onnx https://github.com/dev-diaries41/smartscan-models/releases/download/1.0.0/clip_image_encoder_quant.onnx
+          curl -sSL -o ref/txt.onnx https://github.com/dev-diaries41/smartscan-models/releases/download/1.0.0/clip_text_encoder_quant.onnx
+          for v in gelu quickgelu; do
+            echo "===== $v"
+            python compare.py $v/clip_image_encoder_quant.onnx $v/clip_text_encoder_quant.onnx ref/img.onnx ref/txt.onnx $v/image_fp32.onnx $v/text_fp32.onnx
+          done
+          ls -l gelu quickgelu ref
+          sha256sum gelu/clip_*.onnx quickgelu/clip_*.onnx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clip-${{ inputs.variant }}
+          path: |
+            ${{ inputs.variant }}/clip_image_encoder_quant.onnx
+            ${{ inputs.variant }}/clip_text_encoder_quant.onnx
+      - name: Release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd ${{ inputs.variant }}
+          sha256sum clip_image_encoder_quant.onnx clip_text_encoder_quant.onnx > SHA256SUMS
+          gh release create "${{ inputs.tag }}" clip_image_encoder_quant.onnx clip_text_encoder_quant.onnx SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "CLIP ViT-B/32 int8 ${{ inputs.tag }}" \
+            --notes "OpenAI CLIP ViT-B/32 image and text encoders, ONNX opset 17, dynamic int8 quantization (image tower: ${{ inputs.variant }}). Made by this repository's Export workflow. MIT License (OpenAI)."
