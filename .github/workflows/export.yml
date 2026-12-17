@@ -16,6 +16,10 @@ on:
         description: "Release tag"
         type: string
         default: "1.0.0"
+      identify:
+        description: "Only find which weights the reference files hold"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,6 +38,14 @@ jobs:
           pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
           pip install -c constraints.txt open_clip_torch==2.26.1 timm==1.0.9 onnx==1.16.2 onnxruntime==1.22.0 numpy==1.26.4 pillow==10.4.0
           python -c "import torch, torchvision, open_clip; print(torch.__version__, torchvision.__version__, open_clip.__version__)"
+      - name: Identify
+        if: ${{ inputs.identify }}
+        run: |
+          mkdir -p ref
+          curl -sSL -o ref/img.onnx https://github.com/dev-diaries41/smartscan-models/releases/download/1.0.0/clip_image_encoder_quant.onnx
+          curl -sSL -o ref/txt.onnx https://github.com/dev-diaries41/smartscan-models/releases/download/1.0.0/clip_text_encoder_quant.onnx
+          python identify.py ref/img.onnx ref/txt.onnx 2>&1 | grep -v Warning
+          exit 1
       - name: Export
         run: |
           mkdir -p gelu quickgelu ref
